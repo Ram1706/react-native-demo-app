@@ -7,6 +7,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-distribute:
     name: Build Android Release and Upload to Firebase
@@ -46,7 +49,7 @@ jobs:
           echo "Disk space after cleanup:"
           df -h /
 
-      # 5. Install dependencies
+      # 5. Install npm dependencies
       - name: Install dependencies
         run: npm ci
 
@@ -54,7 +57,7 @@ jobs:
       - name: Verify Expo configuration
         run: npx expo config --type public
 
-      # 7. Generate Android project
+      # 7. Generate Android native project
       - name: Expo Prebuild
         run: npx expo prebuild --platform android --clean --non-interactive
 
@@ -62,23 +65,49 @@ jobs:
       - name: Verify Android project
         run: |
           test -f android/gradlew
-          test -f android/app/build.gradle || test -f android/app/build.gradle.kts
+          test -f android/gradle/wrapper/gradle-wrapper.properties
+
+          if [ ! -f android/app/build.gradle ] && \
+             [ ! -f android/app/build.gradle.kts ]; then
+            echo "Android Gradle build file not found!"
+            exit 1
+          fi
 
           echo "Android project generated successfully"
 
-      # 9. Build optimized Release APK
+      # 9. Check Gradle Plugin Portal connectivity
+      - name: Check Gradle Plugin Portal
+        run: |
+          URL="https://plugins.gradle.org/m2/org/gradle/toolchains/foojay-resolver-convention/org.gradle.toolchains.foojay-resolver-convention.gradle.plugin/1.0.0/org.gradle.toolchains.foojay-resolver-convention.gradle.plugin-1.0.0.pom"
+
+          echo "Checking Foojay plugin availability..."
+
+          curl -fIL \
+            --retry 5 \
+            --retry-delay 5 \
+            --retry-all-errors \
+            "$URL"
+
+      # 10. Display Gradle and Java versions
+      - name: Verify Java and Gradle
+        working-directory: android
+        run: |
+          java -version
+          chmod +x gradlew
+          ./gradlew --version
+
+      # 11. Build Android Release APK
       - name: Build Android Release APK
         working-directory: android
         run: |
-          chmod +x gradlew
-
           ./gradlew assembleRelease \
+            --refresh-dependencies \
             --stacktrace \
             --warning-mode all \
             --no-daemon \
             --console=plain
 
-      # 10. Verify APK
+      # 12. Verify generated APK
       - name: Verify generated APK
         run: |
           APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
@@ -89,13 +118,12 @@ jobs:
           fi
 
           echo "Release APK generated successfully"
-
           ls -lh "$APK_PATH"
 
           echo "APK size in MB:"
           du -m "$APK_PATH"
 
-      # 11. Upload APK to GitHub Artifacts
+      # 13. Upload APK as GitHub Artifact
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -104,7 +132,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # 12. Configure Firebase credentials
+      # 14. Configure Firebase credentials
       - name: Configure Firebase credentials
         env:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
@@ -122,7 +150,7 @@ jobs:
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-sa.json" \
             >> "$GITHUB_ENV"
 
-      # 13. Distribute Release APK to Firebase
+      # 15. Distribute APK to Firebase App Distribution
       - name: Distribute APK to Firebase
         env:
           FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
@@ -136,15 +164,15 @@ jobs:
             android/app/build/outputs/apk/release/app-release.apk \
             --app "$FIREBASE_APP_ID" \
             --groups "qa-testers" \
-            --release-notes "Optimized Android Release build from GitHub Actions"
+            --release-notes "Android release build from GitHub Actions"
 
-      # 14. Cleanup Firebase credentials
+      # 16. Cleanup Firebase credentials
       - name: Cleanup Firebase credentials
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/firebase-sa.json"
 
-      # 15. Final disk usage
+      # 17. Final disk usage
       - name: Final disk usage
         if: always()
         run: |
