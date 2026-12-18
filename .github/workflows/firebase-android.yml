@@ -1,0 +1,152 @@
+
+name: React Native Android Firebase Deployment
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-distribute:
+    name: Build Android Release and Upload to Firebase
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      # 1. Checkout source code
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Setup Node.js
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # 3. Setup Java
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # 4. Free disk space
+      - name: Free disk space
+        run: |
+          echo "Disk space before cleanup:"
+          df -h /
+
+          sudo apt-get clean
+          docker system prune -af || true
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /opt/ghc
+
+          echo "Disk space after cleanup:"
+          df -h /
+
+      # 5. Install dependencies
+      - name: Install dependencies
+        run: npm ci
+
+      # 6. Verify Expo configuration
+      - name: Verify Expo configuration
+        run: npx expo config --type public
+
+      # 7. Generate Android project
+      - name: Expo Prebuild
+        run: npx expo prebuild --platform android --clean --non-interactive
+
+      # 8. Verify Android project
+      - name: Verify Android project
+        run: |
+          test -f android/gradlew
+          test -f android/app/build.gradle || test -f android/app/build.gradle.kts
+
+          echo "Android project generated successfully"
+
+      # 9. Build optimized Release APK
+      - name: Build Android Release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+
+          ./gradlew assembleRelease \
+            --stacktrace \
+            --warning-mode all \
+            --no-daemon \
+            --console=plain
+
+      # 10. Verify APK
+      - name: Verify generated APK
+        run: |
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+
+          if [ ! -f "$APK_PATH" ]; then
+            echo "Release APK not found!"
+            exit 1
+          fi
+
+          echo "Release APK generated successfully"
+
+          ls -lh "$APK_PATH"
+
+          echo "APK size in MB:"
+          du -m "$APK_PATH"
+
+      # 11. Upload APK to GitHub Artifacts
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      # 12. Configure Firebase credentials
+      - name: Configure Firebase credentials
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "Firebase service account secret is missing"
+            exit 1
+          fi
+
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" \
+            > "$RUNNER_TEMP/firebase-sa.json"
+
+          chmod 600 "$RUNNER_TEMP/firebase-sa.json"
+
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-sa.json" \
+            >> "$GITHUB_ENV"
+
+      # 13. Distribute Release APK to Firebase
+      - name: Distribute APK to Firebase
+        env:
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+        run: |
+          if [ -z "$FIREBASE_APP_ID" ]; then
+            echo "Firebase App ID secret is missing"
+            exit 1
+          fi
+
+          npx --yes firebase-tools appdistribution:distribute \
+            android/app/build/outputs/apk/release/app-release.apk \
+            --app "$FIREBASE_APP_ID" \
+            --groups "qa-testers" \
+            --release-notes "Optimized Android Release build from GitHub Actions"
+
+      # 14. Cleanup Firebase credentials
+      - name: Cleanup Firebase credentials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/firebase-sa.json"
+
+      # 15. Final disk usage
+      - name: Final disk usage
+        if: always()
+        run: |
+          echo "Final disk usage:"
+          df -h /

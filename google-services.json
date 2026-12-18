@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "525552575622",
+    "project_id": "react-native-demo-app-f5125",
+    "storage_bucket": "react-native-demo-app-f5125.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:525552575622:android:8339d3356975e858fbdd07",
+        "android_client_info": {
+          "package_name": "com.anonymous.reactnativedemoapp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBA65DO8YBeqfCGGAiBW7ldiwapvM3X8Lw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
